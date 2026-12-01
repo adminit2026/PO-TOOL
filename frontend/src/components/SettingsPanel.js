@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import { toast } from 'sonner';
+import { useAuth } from '@/contexts/AuthContext';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -26,6 +27,8 @@ const SettingsPanel = ({ onClose }) => {
   });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const { user } = useAuth();
 
   const loadSettings = useCallback(async () => {
     try {
@@ -52,6 +55,27 @@ const SettingsPanel = ({ onClose }) => {
       toast.error('Failed to save settings');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleExportDatabase = async () => {
+    setExporting(true);
+    try {
+      const res = await axios.post(`${API}/admin/backup/export`, null, { withCredentials: true, responseType: 'blob' });
+      const match = /filename="?([^";]+)"?/.exec(res.headers['content-disposition'] || '');
+      const url = window.URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = match ? match[1] : 'PO_Tool_Full_Backup.zip';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      toast.success('Full database backup downloaded');
+    } catch (error) {
+      toast.error(error?.response?.status === 403 ? 'Administrator access required' : 'Backup export failed');
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -186,6 +210,26 @@ const SettingsPanel = ({ onClose }) => {
           </div>
         </div>
       </div>
+
+      {user?.role === 'admin' && (
+        <div className="mt-8 border-2 border-gray-300 p-4" data-testid="database-backup-section">
+          <h3 className="text-xs font-mono font-bold uppercase tracking-wider mb-2 text-gray-700">
+            Database Backup &amp; Restore
+          </h3>
+          <p className="text-xs text-gray-500 mb-3">
+            Downloads one ZIP with every collection (lossless), a manifest with record counts and checksums, and a
+            restore script. Secrets and password hashes are excluded. Read-only: no data is changed.
+          </p>
+          <button
+            onClick={handleExportDatabase}
+            disabled={exporting}
+            className="px-6 py-2 bg-blue-600 text-white font-mono font-bold uppercase tracking-wider hover:bg-blue-700 transition-colors disabled:opacity-50"
+            data-testid="export-full-database-button"
+          >
+            {exporting ? 'Exporting...' : 'Export Full Database'}
+          </button>
+        </div>
+      )}
 
       <div className="mt-8 flex gap-4">
         <button

@@ -17,6 +17,7 @@ logging.basicConfig(
 
 from fastapi import FastAPI, APIRouter, HTTPException, Request, Response, UploadFile, File, Depends
 from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
@@ -26,6 +27,7 @@ import uuid
 import pandas as pd
 import json
 import shutil
+import tempfile
 
 # Import local modules
 from models import LoginRequest, SignupRequest, User, SettingsModel, UploadResult
@@ -41,6 +43,7 @@ from services.file_processing import (
     load_sales_data,
     calculate_order_costs
 )
+from services.db_backup import build_backup_zip
 from services.smart_column_detector import load_excel_with_smart_detection
 from services.excel_generators import (
     create_excel_with_approval,
@@ -232,8 +235,7 @@ async def upload_files(
     """Process uploaded Excel files"""
     user = await get_current_user(request, db)
     upload_id = str(uuid.uuid4())[:8]
-    upload_dir = Path(f"/tmp/po_uploads_{upload_id}")
-    upload_dir.mkdir(parents=True, exist_ok=True)
+    upload_dir = Path(tempfile.mkdtemp(prefix="po_uploads_"))
     
     try:
         # Save PO file
@@ -505,6 +507,21 @@ async def get_results(upload_id: str, request: Request):
 
 
 # === Startup & Shutdown Events ===
+# === Database Backup (admin only, read-only) ===
+@api_router.post("/admin/backup/export")
+async def export_full_backup(request: Request):
+    user = await get_current_user(request, db)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Administrator access required")
+    zip_path, filename = await build_backup_zip(db, user.get("email", ""))
+    return FileResponse(
+        zip_path,
+        media_type="application/zip",
+        filename=filename,
+        background=BackgroundTask(lambda: os.path.exists(zip_path) and os.remove(zip_path)),
+    )
+
+
 @app.on_event("startup")
 async def startup_event():
     """Initialize database and create default admin"""
